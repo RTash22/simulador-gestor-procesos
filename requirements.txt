@@ -1,0 +1,6 @@
+# Simulador de Gestor de Procesos
+# Este proyecto utiliza únicamente la biblioteca estándar de Python 3.8+
+# No se requieren dependencias externas.
+
+# Para ejecutar el proyecto:
+#   python src/main.py
