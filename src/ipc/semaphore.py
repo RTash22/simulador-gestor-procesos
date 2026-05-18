@@ -93,7 +93,7 @@ class ProducerConsumerDemo:
         """Función ejecutada por cada hilo productor."""
         for i in range(self.n_items):
             # Simular tiempo de producción
-            time.sleep(random.randint(50, self.delay_ms) / 1000.0)
+            time.sleep(random.randint(50, max(self.delay_ms, 50)) / 1000.0)
 
             item_value = f"P{producer_id}-item-{i+1}"
             msg = Message(
@@ -168,7 +168,7 @@ class ProducerConsumerDemo:
             self._sem_empty.release()
 
             # Simular tiempo de consumo
-            time.sleep(random.randint(100, self.delay_ms) / 1000.0)
+            time.sleep(random.randint(100, max(self.delay_ms, 100)) / 1000.0)
 
             with self._count_lock:
                 self._consumed_count += 1
