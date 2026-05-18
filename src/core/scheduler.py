@@ -7,8 +7,11 @@ Implementa cuatro algoritmos clásicos de planificación de CPU:
     - RR       : Round Robin (expulsivo, quantum configurable)
     - PRIORITY : Por prioridad (no expulsivo, prioridad 0 = más alta)
 
-La cola de listos internamente usa collections.deque para O(1) en
-operaciones append/popleft (relevante en RR).
+Modos de despacho:
+    - auto_dispatch=True  : Despacha automáticamente cuando llega un proceso
+                            y la CPU está libre (modo automático).
+    - auto_dispatch=False : El usuario debe llamar step() manualmente para
+                            avanzar el planificador (modo simulación paso a paso).
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ import threading
 import time
 from collections import deque
 from enum import Enum, auto
-from typing import Optional
+from typing import Optional, Callable
 
 from .process import PCB, ProcessState, ExitReason
 from .resource import ResourcePool, InsufficientResourcesError
@@ -36,7 +39,7 @@ class SchedulingAlgorithm(Enum):
 
 
 # ─────────────────────────────────────────────
-# Schedulerq
+# Scheduler
 # ─────────────────────────────────────────────
 
 class Scheduler:
@@ -48,7 +51,9 @@ class Scheduler:
         - running      : Proceso actualmente en la CPU (o None).
         - all_processes: Diccionario pid → PCB de todos los procesos conocidos.
         - algorithm    : Algoritmo activo.
-        - quantum      : Quantum para Round Robin (en ms).
+        - quantum_ms   : Quantum para Round Robin (en ms).
+        - auto_dispatch: Si True, despacha automáticamente al agregar proceso.
+                         Si False, requiere llamar step() manualmente.
 
     La ejecución es **simulada**: cuando se despacha un proceso, se crea
     un hilo daemon que "consume" el burst_time (sleeping real) y luego
@@ -62,13 +67,15 @@ class Scheduler:
         resource_pool: ResourcePool,
         algorithm: SchedulingAlgorithm = SchedulingAlgorithm.FCFS,
         quantum_ms: int = DEFAULT_QUANTUM_MS,
-        on_event: Optional[callable] = None,
+        on_event: Optional[Callable[[str], None]] = None,
+        auto_dispatch: bool = False,
     ) -> None:
         self._lock = threading.RLock()
         self.resource_pool = resource_pool
         self.algorithm = algorithm
         self.quantum_ms = quantum_ms
         self._on_event = on_event or (lambda msg: None)
+        self.auto_dispatch = auto_dispatch
 
         self.ready_queue: deque[PCB] = deque()
         self.running: Optional[PCB] = None
@@ -82,6 +89,9 @@ class Scheduler:
         """
         Agrega un nuevo proceso al scheduler.
         Transiciona NEW → READY y lo encola según el algoritmo.
+
+        Si auto_dispatch=True, intenta despachar inmediatamente.
+        Si auto_dispatch=False, el proceso queda en READY esperando step().
         """
         with self._lock:
             pcb.transition(ProcessState.READY)
@@ -89,10 +99,10 @@ class Scheduler:
             self.ready_queue.append(pcb)
             self._on_event(
                 f"[SCHEDULER] PID {pcb.pid} '{pcb.name}' → READY "
-                f"(algoritmo={self.algorithm.value})"
+                f"(cola={len(self.ready_queue)} proceso(s))"
             )
-            # Intentar despachar si la CPU está libre
-            self._try_dispatch()
+            if self.auto_dispatch:
+                self._try_dispatch()
 
     def terminate_process(
         self,
@@ -120,7 +130,7 @@ class Scheduler:
                 except ValueError:
                     pass
 
-            # Si está corriendo, lo marcamos para que el hilo lo detenga
+            # Si está corriendo, liberamos la CPU
             if pcb is self.running:
                 self.running = None
 
@@ -134,7 +144,38 @@ class Scheduler:
                 f"[SCHEDULER] PID {pid} '{pcb.name}' → TERMINATED "
                 f"(razón={reason.name})"
             )
-            self._try_dispatch()
+
+            if self.auto_dispatch:
+                self._try_dispatch()
+            return True
+
+    def step(self) -> bool:
+        """
+        Avanza el planificador un paso: despacha el siguiente proceso
+        de la cola de listos (si la CPU está libre).
+
+        Returns:
+            True si se despachó un proceso, False si no había nada
+            que despachar (cola vacía o CPU ocupada).
+        """
+        with self._lock:
+            if self.running is not None:
+                self._on_event(
+                    f"[SCHEDULER] CPU ocupada con PID {self.running.pid} "
+                    f"'{self.running.name}' (restante={self.running.remaining_time}ms)"
+                )
+                return False
+
+            if not self.ready_queue:
+                self._on_event("[SCHEDULER] Cola de listos vacía — nada que despachar.")
+                return False
+
+            next_pcb = self._select_next()
+            if next_pcb is None:
+                return False
+
+            self.ready_queue.remove(next_pcb)
+            self._dispatch(next_pcb)
             return True
 
     # ------------------------------------------------------------------
@@ -165,7 +206,7 @@ class Scheduler:
         return self.ready_queue[0]
 
     # ------------------------------------------------------------------
-    # Despacho
+    # Despacho interno
     # ------------------------------------------------------------------
 
     def _try_dispatch(self) -> None:
@@ -227,9 +268,10 @@ class Scheduler:
         """
         Hilo que simula la ejecución de un proceso durante slice_ms.
         Al terminar, libera la CPU y re-encola (RR) o termina el proceso.
+
+        Escala de tiempo: 1ms de burst → 0.05s real (para que sea visible).
         """
-        # Simulamos el tiempo de CPU (escala 1ms → 0.01s para no bloquear la demo)
-        time.sleep(slice_ms * 0.01)
+        time.sleep(slice_ms * 0.05)
 
         with self._lock:
             # Si el proceso ya fue terminado externamente, no hacer nada
@@ -237,7 +279,8 @@ class Scheduler:
                 if self.resource_pool.has_allocation(pcb.pid):
                     self.resource_pool.release(pcb.pid)
                 self.running = None
-                self._try_dispatch()
+                if self.auto_dispatch:
+                    self._try_dispatch()
                 return
 
             pcb.remaining_time -= slice_ms
@@ -252,6 +295,8 @@ class Scheduler:
                     f"[SCHEDULER] PID {pcb.pid} '{pcb.name}' preemptado → READY "
                     f"(restante={pcb.remaining_time}ms)"
                 )
+                if self.auto_dispatch:
+                    self._try_dispatch()
             else:
                 # Proceso completó su ráfaga
                 self.resource_pool.release(pcb.pid)
@@ -261,10 +306,10 @@ class Scheduler:
                     pcb.exit_reason = ExitReason.NORMAL
                 self._on_event(
                     f"[SCHEDULER] PID {pcb.pid} '{pcb.name}' → TERMINATED "
-                    f"(razón=NORMAL)"
+                    f"(razón=NORMAL, burst completado)"
                 )
-
-            self._try_dispatch()
+                if self.auto_dispatch:
+                    self._try_dispatch()
 
     # ------------------------------------------------------------------
     # Consultas
@@ -283,6 +328,11 @@ class Scheduler:
                 if p.state != ProcessState.TERMINATED
             ]
 
+    def get_ready(self) -> list[PCB]:
+        """Retorna procesos en estado READY (en cola de listos)."""
+        with self._lock:
+            return list(self.ready_queue)
+
     def change_algorithm(self, algorithm: SchedulingAlgorithm) -> None:
         """Cambia el algoritmo de planificación en caliente."""
         with self._lock:
@@ -291,11 +341,30 @@ class Scheduler:
                 f"[SCHEDULER] Algoritmo cambiado a {algorithm.value}"
             )
 
+    def toggle_auto_dispatch(self) -> bool:
+        """
+        Alterna entre modo automático y manual.
+        Returns: el nuevo valor de auto_dispatch.
+        """
+        with self._lock:
+            self.auto_dispatch = not self.auto_dispatch
+            mode = "AUTOMÁTICO" if self.auto_dispatch else "MANUAL (paso a paso)"
+            self._on_event(f"[SCHEDULER] Modo de despacho → {mode}")
+            return self.auto_dispatch
+
+    @property
+    def is_busy(self) -> bool:
+        """True si hay un proceso corriendo en la CPU."""
+        with self._lock:
+            return self.running is not None
+
     def __repr__(self) -> str:
         with self._lock:
+            mode = "AUTO" if self.auto_dispatch else "MANUAL"
             return (
                 f"Scheduler(algorithm={self.algorithm.value}, "
                 f"quantum={self.quantum_ms}ms, "
                 f"ready={len(self.ready_queue)}, "
-                f"running={'PID-' + str(self.running.pid) if self.running else 'None'})"
+                f"running={'PID-' + str(self.running.pid) if self.running else 'None'}, "
+                f"mode={mode})"
             )

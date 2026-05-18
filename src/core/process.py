@@ -1,4 +1,4 @@
- """
+"""
 core.process — Bloque de Control de Proceso (PCB).
 
 Define:

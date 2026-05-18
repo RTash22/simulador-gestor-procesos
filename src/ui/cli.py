@@ -9,7 +9,9 @@ todos los módulos del simulador:
     [4] Ver recursos
     [5] Ver log de eventos
     [6] Cambiar algoritmo de planificación
-    [7] Ejecutar demo Productor-Consumidor
+    [7] Avanzar planificador (ejecutar 1 proceso)
+    [8] Ejecutar demo Productor-Consumidor
+    [9] Alternar modo auto/manual
     [0] Salir
 """
 
@@ -22,7 +24,7 @@ import time
 from typing import Optional
 
 # Imports relativos dentro del paquete src/
-from core.process import PCB, ExitReason
+from core.process import PCB, ExitReason, ProcessState
 from core.scheduler import Scheduler, SchedulingAlgorithm
 from core.resource import ResourcePool
 from ipc.semaphore import ProducerConsumerDemo
@@ -117,7 +119,9 @@ class CLI:
             "4": self._menu_view_resources,
             "5": self._menu_view_log,
             "6": self._menu_change_algorithm,
-            "7": self._menu_producer_consumer,
+            "7": self._menu_step_scheduler,
+            "8": self._menu_producer_consumer,
+            "9": self._menu_toggle_mode,
             "0": self._menu_exit,
         }
         fn = handlers.get(choice)
@@ -153,7 +157,17 @@ class CLI:
             f"burst={burst}ms, prioridad={priority}, mem={mem_mb}MB"
         )
         self.logger.info(msg)
+
+        mode_hint = ""
+        if not self.scheduler.auto_dispatch:
+            mode_hint = _color(
+                f"\n  💡 El proceso está en READY. Usa [7] para ejecutarlo.",
+                _YELLOW
+            )
+
         print(_color(f"\n  ✔  {msg}", _GREEN))
+        if mode_hint:
+            print(mode_hint)
 
     # ------------------------------------------------------------------
     # [2] Listar procesos
@@ -185,15 +199,24 @@ class CLI:
             "TERMINATED": _DIM,
         }
 
+        state_icons = {
+            "NEW":        "🆕",
+            "READY":      "⏳",
+            "RUNNING":    "▶️ ",
+            "WAITING":    "⏸️ ",
+            "TERMINATED": "✅",
+        }
+
         for p in sorted(processes, key=lambda x: x.pid):
             sc = state_colors.get(p.state.name, _RESET)
+            icon = state_icons.get(p.state.name, "  ")
             exit_info = (
                 f"  [{p.exit_reason.name}]" if p.exit_reason else ""
             )
             print(
                 f"  {_color(str(p.pid), _BOLD):>4}  "
                 f"{p.name:<12}  "
-                f"{_color(p.state.name, sc):<12}  "
+                f"{icon} {_color(p.state.name, sc):<12}  "
                 f"{p.priority:>9}  "
                 f"{p.burst_time:>6}ms  "
                 f"{p.remaining_time:>4}ms  "
@@ -203,9 +226,11 @@ class CLI:
 
         print(_separator())
         active = len(self.scheduler.get_active())
+        ready  = len(self.scheduler.get_ready())
         print(
             _color(
                 f"  Total: {len(processes)} proceso(s) | "
+                f"En cola READY: {ready} | "
                 f"Activos: {active} | "
                 f"Terminados: {len(processes) - active}",
                 _DIM,
@@ -218,6 +243,17 @@ class CLI:
 
     def _menu_terminate_process(self) -> None:
         print(_header("TERMINAR PROCESO", 48))
+
+        # Mostrar procesos activos como referencia
+        active = self.scheduler.get_active()
+        if not active:
+            print(_color("  (No hay procesos activos)", _DIM))
+            return
+
+        print(_color("  Procesos activos:", _BOLD))
+        for p in sorted(active, key=lambda x: x.pid):
+            print(f"    PID {_color(str(p.pid), _BOLD)} — {p.name} [{p.state.name}]")
+
         pid_str = self._prompt("Ingresa el PID a terminar").strip()
 
         if not pid_str.isdigit():
@@ -259,19 +295,17 @@ class CLI:
             f"({snap.mem_pct:.1f}% utilización)"
         )
 
-        # Algoritmo activo
-        print(
-            f"\n  Algoritmo activo : "
-            f"{_color(self.scheduler.algorithm.value, _CYAN)}"
-        )
-        print(
-            f"  Quantum (RR)     : "
-            f"{_color(str(self.scheduler.quantum_ms) + ' ms', _CYAN)}"
-        )
-        print(
-            f"  Cola de listos   : "
-            f"{_color(str(len(self.scheduler.ready_queue)) + ' proceso(s)', _CYAN)}"
-        )
+        # Scheduler info
+        running = self.scheduler.running
+        mode = _color("AUTOMÁTICO 🤖", _GREEN) if self.scheduler.auto_dispatch else _color("MANUAL (paso a paso) 🕹️", _CYAN)
+        print(f"\n  Algoritmo activo : {_color(self.scheduler.algorithm.value, _CYAN)}")
+        print(f"  Quantum (RR)     : {_color(str(self.scheduler.quantum_ms) + ' ms', _CYAN)}")
+        print(f"  Modo despacho    : {mode}")
+        print(f"  Cola de listos   : {_color(str(len(self.scheduler.ready_queue)) + ' proceso(s)', _CYAN)}")
+        if running:
+            print(f"  En CPU ahora     : {_color(f'PID {running.pid} ({running.name})', _GREEN)}")
+        else:
+            print(f"  En CPU ahora     : {_color('— CPU libre —', _DIM)}")
 
     # ------------------------------------------------------------------
     # [5] Ver log de eventos
@@ -310,9 +344,16 @@ class CLI:
     def _menu_change_algorithm(self) -> None:
         print(_header("CAMBIAR ALGORITMO", 48))
         options = list(SchedulingAlgorithm)
+        descriptions = {
+            SchedulingAlgorithm.FCFS:     "First-Come, First-Served (no expulsivo)",
+            SchedulingAlgorithm.SJF:      "Shortest Job First (no expulsivo)",
+            SchedulingAlgorithm.RR:       "Round Robin (expulsivo, quantum configurable)",
+            SchedulingAlgorithm.PRIORITY: "Por prioridad (0 = máxima prioridad)",
+        }
         for i, alg in enumerate(options, 1):
             marker = _color("►", _GREEN) if alg == self.scheduler.algorithm else " "
-            print(f"  [{i}] {marker} {alg.value}")
+            desc = descriptions.get(alg, "")
+            print(f"  [{i}] {marker} {_color(alg.value, _BOLD)}  {_color(desc, _DIM)}")
 
         choice = self._prompt("Selecciona el algoritmo").strip()
         if choice.isdigit() and 1 <= int(choice) <= len(options):
@@ -334,7 +375,63 @@ class CLI:
             print(_color("  ✗  Selección inválida.", _RED))
 
     # ------------------------------------------------------------------
-    # [7] Demo Productor-Consumidor
+    # [7] Avanzar planificador (step manual)
+    # ------------------------------------------------------------------
+
+    def _menu_step_scheduler(self) -> None:
+        print(_header("AVANZAR PLANIFICADOR", 48))
+        ready = self.scheduler.get_ready()
+
+        if self.scheduler.is_busy:
+            running = self.scheduler.running
+            print(
+                _color(
+                    f"  ⏳ CPU ocupada ejecutando PID {running.pid} '{running.name}'\n"
+                    f"     (restante: {running.remaining_time}ms)",
+                    _YELLOW,
+                )
+            )
+            print(_color("  Espera a que termine antes de despachar otro proceso.", _DIM))
+            return
+
+        if not ready:
+            print(_color("  ℹ  No hay procesos en la cola de listos.", _DIM))
+            return
+
+        # Mostrar qué proceso se va a seleccionar
+        alg = self.scheduler.algorithm
+        print(_color(f"  Algoritmo activo: {alg.value}", _DIM))
+        print(_color("  Procesos en cola READY:", _BOLD))
+        for p in sorted(ready, key=lambda x: x.pid):
+            print(
+                f"    PID {_color(str(p.pid), _BOLD)} — {p.name} "
+                f"| burst={p.burst_time}ms rest={p.remaining_time}ms "
+                f"| prioridad={p.priority}"
+            )
+
+        dispatched = self.scheduler.step()
+        if dispatched:
+            running = self.scheduler.running
+            if running:
+                msg = (
+                    f"Despachado PID {running.pid} '{running.name}' → RUNNING "
+                    f"(burst restante={running.remaining_time}ms)"
+                )
+                self.logger.info(msg)
+                print(_color(f"\n  ✔  {msg}", _GREEN))
+                print(
+                    _color(
+                        f"\n  ℹ  El proceso terminará automáticamente al completar su burst.\n"
+                        f"     Vuelve a [7] después o usa [2] para ver el estado.",
+                        _DIM,
+                    )
+                )
+            else:
+                # Ya terminó (burst muy pequeño)
+                print(_color("\n  ✔  Proceso despachado y completado.", _GREEN))
+
+    # ------------------------------------------------------------------
+    # [8] Demo Productor-Consumidor
     # ------------------------------------------------------------------
 
     def _menu_producer_consumer(self) -> None:
@@ -397,6 +494,33 @@ class CLI:
         )
 
     # ------------------------------------------------------------------
+    # [9] Alternar modo auto/manual
+    # ------------------------------------------------------------------
+
+    def _menu_toggle_mode(self) -> None:
+        print(_header("MODO DE DESPACHO", 48))
+        current = self.scheduler.auto_dispatch
+        print(
+            _color(
+                f"  Modo actual: {'AUTOMÁTICO 🤖' if current else 'MANUAL (paso a paso) 🕹️'}\n",
+                _DIM,
+            )
+        )
+        print("  MANUAL   → Los procesos esperan en READY hasta que uses [7]")
+        print("  AUTO     → El planificador despacha automáticamente al crear un proceso\n")
+
+        new_mode = self.scheduler.toggle_auto_dispatch()
+        mode_str = "AUTOMÁTICO 🤖" if new_mode else "MANUAL (paso a paso) 🕹️"
+        msg = f"Modo de despacho cambiado a {mode_str}"
+        self.logger.info(msg)
+        print(_color(f"\n  ✔  {msg}", _GREEN))
+
+        # Si cambiamos a automático y hay procesos en cola, los despachamos
+        if new_mode and self.scheduler.get_ready() and not self.scheduler.is_busy:
+            print(_color("  ▶  Despachando procesos pendientes en cola...", _CYAN))
+            self.scheduler.step()
+
+    # ------------------------------------------------------------------
     # [0] Salir
     # ------------------------------------------------------------------
 
@@ -413,23 +537,30 @@ class CLI:
         print(_header("SIMULADOR DE GESTOR DE PROCESOS", 48))
         print(_color("  Materia: Sistemas Operativos", _DIM))
         print(_color("  Autor  : David Alberto\n", _DIM))
+        print(_color("  💡 Modo inicial: MANUAL (paso a paso)", _YELLOW))
+        print(_color("     → Crea procesos con [1] y usa [7] para ejecutarlos.", _DIM))
+        print(_color("     → Cambia a modo automático con [9].\n", _DIM))
 
     def _print_menu(self) -> None:
-        alg = _color(self.scheduler.algorithm.value, _CYAN)
         active = len(self.scheduler.get_active())
+        ready  = len(self.scheduler.get_ready())
         snap = self.resource_pool.snapshot()
+        mode_label = "AUTO🤖" if self.scheduler.auto_dispatch else "MANUAL🕹️"
+        running = self.scheduler.running
 
         print(f"\n{_separator()}")
-        print(
-            _color(
-                f"  Algoritmo: {self.scheduler.algorithm.value}  |  "
-                f"Activos: {active}  |  "
-                f"CPU: {snap.cpu_pct:.0f}%  |  "
-                f"RAM: {snap.mem_used_mb}/{snap.mem_total_mb} MB",
-                _DIM,
-            )
-        )
+        status_parts = [
+            f"Algoritmo: {self.scheduler.algorithm.value}",
+            f"Modo: {mode_label}",
+            f"READY: {ready}",
+            f"CPU: {snap.cpu_pct:.0f}%",
+            f"RAM: {snap.mem_used_mb}/{snap.mem_total_mb}MB",
+        ]
+        if running:
+            status_parts.append(f"→ Corriendo PID {running.pid}")
+        print(_color("  " + "  |  ".join(status_parts), _DIM))
         print(_separator())
+
         menu_items = [
             ("1", "Crear proceso"),
             ("2", "Listar procesos"),
@@ -437,11 +568,18 @@ class CLI:
             ("4", "Ver recursos"),
             ("5", "Ver log de eventos"),
             ("6", "Cambiar algoritmo de planificación"),
-            ("7", "Ejecutar demo Productor-Consumidor"),
+            ("7", f"Avanzar planificador  {_color('(ejecuta 1 proceso de la cola)', _DIM)}"),
+            ("8", "Ejecutar demo Productor-Consumidor"),
+            ("9", f"Modo: {'AUTO → MANUAL' if self.scheduler.auto_dispatch else 'MANUAL → AUTO'}"),
             ("0", "Salir"),
         ]
         for key, desc in menu_items:
-            color = _RED if key == "0" else _CYAN
+            if key == "0":
+                color = _RED
+            elif key == "7" and ready > 0 and not self.scheduler.is_busy:
+                color = _GREEN  # Destacar cuando hay procesos listos para ejecutar
+            else:
+                color = _CYAN
             print(f"  {_color(f'[{key}]', color)} {desc}")
 
     def _prompt(self, msg: str) -> str:
