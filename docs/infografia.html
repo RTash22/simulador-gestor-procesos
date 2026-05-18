@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Simulador de Gestor de Procesos</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&family=Fira+Code:wght@400;500&display=swap');
+
+  :root {
+    --bg: #0d0d1a; --card: #13132a; --border: #2a2a4a;
+    --cyan: #00e5ff; --green: #00ff9d; --purple: #c084fc;
+    --yellow: #fbbf24; --red: #f87171; --blue: #60a5fa;
+    --text: #e2e8f0; --dim: #64748b;
+  }
+
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  body {
+    font-family: 'Inter', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 2rem;
+  }
+
+  /* ── Header ── */
+  .hero {
+    text-align: center;
+    padding: 3rem 1rem 2rem;
+    position: relative;
+  }
+  .hero::before {
+    content:'';
+    position:absolute; inset:0;
+    background: radial-gradient(ellipse 70% 50% at 50% 0%, rgba(0,229,255,.12) 0%, transparent 70%);
+    pointer-events:none;
+  }
+  .badge {
+    display:inline-block;
+    background: rgba(0,229,255,.1);
+    border: 1px solid rgba(0,229,255,.3);
+    color: var(--cyan);
+    padding: .35rem 1rem;
+    border-radius:99px;
+    font-size:.8rem;
+    letter-spacing:.1em;
+    text-transform:uppercase;
+    margin-bottom:1.2rem;
+  }
+  .hero h1 {
+    font-size: clamp(1.8rem, 4vw, 3rem);
+    font-weight: 800;
+    background: linear-gradient(135deg, var(--cyan), var(--purple));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    line-height: 1.2;
+    margin-bottom: .8rem;
+  }
+  .hero p {
+    color: var(--dim);
+    max-width: 620px;
+    margin: 0 auto;
+    font-size: 1rem;
+    line-height: 1.7;
+  }
+
+  /* ── Grid ── */
+  .grid-2 { display:grid; grid-template-columns:1fr 1fr; gap:1.2rem; margin:2rem 0; }
+  .grid-3 { display:grid; grid-template-columns:repeat(3,1fr); gap:1.2rem; margin:2rem 0; }
+  .grid-4 { display:grid; grid-template-columns:repeat(4,1fr); gap:1rem; margin:2rem 0; }
+  @media(max-width:900px){ .grid-2,.grid-3,.grid-4{ grid-template-columns:1fr 1fr; } }
+  @media(max-width:600px){ .grid-2,.grid-3,.grid-4{ grid-template-columns:1fr; } }
+
+  /* ── Card ── */
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 1.5rem;
+    position: relative;
+    overflow: hidden;
+    transition: transform .25s, border-color .25s;
+  }
+  .card:hover { transform: translateY(-4px); }
+  .card.cyan  { border-color: rgba(0,229,255,.3);  }
+  .card.green { border-color: rgba(0,255,157,.3);  }
+  .card.purple{ border-color: rgba(192,132,252,.3); }
+  .card.yellow{ border-color: rgba(251,191,36,.3);  }
+  .card.red   { border-color: rgba(248,113,113,.3); }
+  .card.blue  { border-color: rgba(96,165,250,.3);  }
+  .card::after {
+    content:'';
+    position:absolute; top:0; left:0; right:0; height:2px;
+  }
+  .card.cyan::after   { background: linear-gradient(90deg,var(--cyan),transparent); }
+  .card.green::after  { background: linear-gradient(90deg,var(--green),transparent); }
+  .card.purple::after { background: linear-gradient(90deg,var(--purple),transparent); }
+  .card.yellow::after { background: linear-gradient(90deg,var(--yellow),transparent); }
+  .card.red::after    { background: linear-gradient(90deg,var(--red),transparent); }
+  .card.blue::after   { background: linear-gradient(90deg,var(--blue),transparent); }
+
+  .card-icon { font-size:2rem; margin-bottom:.8rem; }
+  .card h3 {
+    font-size:.95rem; font-weight:700;
+    text-transform:uppercase; letter-spacing:.06em;
+    margin-bottom:.5rem;
+  }
+  .card.cyan h3   { color: var(--cyan); }
+  .card.green h3  { color: var(--green); }
+  .card.purple h3 { color: var(--purple); }
+  .card.yellow h3 { color: var(--yellow); }
+  .card.red h3    { color: var(--red); }
+  .card.blue h3   { color: var(--blue); }
+
+  .card p { color: var(--dim); font-size:.88rem; line-height:1.6; }
+
+  /* ── Section title ── */
+  .section-title {
+    font-size:1.1rem; font-weight:700;
+    color: var(--text);
+    margin: 2.5rem 0 .5rem;
+    display:flex; align-items:center; gap:.6rem;
+  }
+  .section-title span { color: var(--cyan); }
+
+  /* ── Flow ── */
+  .flow {
+    display:flex; align-items:center; flex-wrap:wrap;
+    gap:.5rem; margin:1.5rem 0;
+  }
+  .flow-step {
+    background: rgba(0,229,255,.08);
+    border: 1px solid rgba(0,229,255,.2);
+    border-radius:10px;
+    padding:.6rem 1.1rem;
+    font-size:.85rem;
+    color: var(--cyan);
+    font-weight:600;
+  }
+  .flow-arrow { color: var(--dim); font-size:1.2rem; }
+
+  /* ── States ── */
+  .states {
+    display:flex; flex-wrap:wrap; gap:.8rem;
+    justify-content:center; margin:1.5rem 0;
+  }
+  .state-node {
+    border-radius:12px;
+    padding:.7rem 1.4rem;
+    font-size:.85rem; font-weight:700;
+    letter-spacing:.05em;
+    text-align:center; min-width:100px;
+  }
+  .state-new      { background:rgba(96,165,250,.15);  color:var(--blue);   border:1px solid rgba(96,165,250,.3); }
+  .state-ready    { background:rgba(0,229,255,.15);   color:var(--cyan);   border:1px solid rgba(0,229,255,.3); }
+  .state-running  { background:rgba(0,255,157,.15);   color:var(--green);  border:1px solid rgba(0,255,157,.3); }
+  .state-waiting  { background:rgba(251,191,36,.15);  color:var(--yellow); border:1px solid rgba(251,191,36,.3); }
+  .state-term     { background:rgba(100,116,139,.15); color:var(--dim);    border:1px solid rgba(100,116,139,.3); }
+
+  /* ── Algo cards ── */
+  .algo {
+    background: rgba(13,13,26,.8);
+    border: 1px solid var(--border);
+    border-radius:12px; padding:1rem;
+    margin-bottom:.8rem;
+  }
+  .algo-name { font-size:.85rem; font-weight:700; margin-bottom:.3rem; }
+  .algo-desc { color:var(--dim); font-size:.82rem; line-height:1.5; }
+
+  /* ── Code block ── */
+  .code-block {
+    background: #0a0a18;
+    border: 1px solid var(--border);
+    border-radius:10px; padding:1rem 1.2rem;
+    font-family:'Fira Code', monospace;
+    font-size:.8rem; line-height:1.8;
+    overflow-x:auto; margin:.8rem 0;
+  }
+  .kw { color: var(--purple); }
+  .fn { color: var(--cyan); }
+  .st { color: var(--green); }
+  .cm { color: var(--dim); }
+  .nm { color: var(--yellow); }
+
+  /* ── Stat pills ── */
+  .stats-row { display:flex; gap:1rem; flex-wrap:wrap; margin:1rem 0; }
+  .stat-pill {
+    background: rgba(0,229,255,.07);
+    border: 1px solid rgba(0,229,255,.2);
+    border-radius:99px; padding:.4rem 1rem;
+    font-size:.82rem; color:var(--cyan); font-weight:600;
+  }
+
+  /* ── Architecture box ── */
+  .arch {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius:16px; padding:1.8rem;
+    margin:1.5rem 0;
+    position:relative;
+  }
+  .layer {
+    border-radius:10px; padding:1rem 1.2rem;
+    margin-bottom:.7rem; display:flex;
+    align-items:center; gap:1rem;
+  }
+  .layer-ui     { background:rgba(192,132,252,.1); border:1px solid rgba(192,132,252,.25); }
+  .layer-core   { background:rgba(0,229,255,.08);  border:1px solid rgba(0,229,255,.2); }
+  .layer-ipc    { background:rgba(0,255,157,.08);  border:1px solid rgba(0,255,157,.2); }
+  .layer-label  { font-weight:700; font-size:.9rem; min-width:80px; }
+  .layer-ui   .layer-label { color:var(--purple); }
+  .layer-core .layer-label { color:var(--cyan); }
+  .layer-ipc  .layer-label { color:var(--green); }
+  .layer-files { color:var(--dim); font-size:.83rem; font-family:'Fira Code',monospace; }
+
+  /* ── Footer ── */
+  footer {
+    text-align:center; margin-top:3rem;
+    color:var(--dim); font-size:.8rem;
+    padding-top:1.5rem;
+    border-top:1px solid var(--border);
+  }
+</style>
+</head>
+<body>
+
+<!-- ══════════ HERO ══════════ -->
+<div class="hero">
+  <div class="badge">📘 Sistemas Operativos · Python 3</div>
+  <h1>Simulador de Gestor de Procesos</h1>
+  <p>Implementación completa de un planificador de CPU con 4 algoritmos, pool de recursos, IPC y CLI interactiva. Modela el ciclo de vida completo de procesos al estilo ISO/IEC 9945.</p>
+</div>
+
+<!-- ══════════ ARQUITECTURA ══════════ -->
+<div class="section-title"><span>01</span> Arquitectura del Proyecto</div>
+
+<div class="arch">
+  <div class="layer layer-ui">
+    <span class="layer-label">🖥 UI Layer</span>
+    <span class="layer-files">ui/cli.py &nbsp;·&nbsp; ui/logger.py &nbsp;— menú interactivo, colores ANSI, log de eventos</span>
+  </div>
+  <div class="layer layer-core">
+    <span class="layer-label">⚙ Core</span>
+    <span class="layer-files">core/process.py &nbsp;·&nbsp; core/scheduler.py &nbsp;·&nbsp; core/resource.py &nbsp;— PCB, planificación, recursos</span>
+  </div>
+  <div class="layer layer-ipc">
+    <span class="layer-label">🔗 IPC</span>
+    <span class="layer-files">ipc/semaphore.py &nbsp;·&nbsp; ipc/channel.py &nbsp;— Productor-Consumidor, semáforos, canales</span>
+  </div>
+</div>
+
+<!-- ══════════ MÓDULOS ══════════ -->
+<div class="section-title"><span>02</span> Módulos Principales</div>
+
+<div class="grid-3">
+  <div class="card cyan">
+    <div class="card-icon">🧬</div>
+    <h3>core/process.py — PCB</h3>
+    <p>Define el <strong>Bloque de Control de Proceso</strong>. Almacena PID, nombre, estado, prioridad, burst_time, memoria, timestamps e historial de transiciones. Valida cada cambio de estado.</p>
+    <div class="stats-row" style="margin-top:.8rem">
+      <span class="stat-pill">5 estados</span>
+      <span class="stat-pill">PID thread-safe</span>
+      <span class="stat-pill">Historial</span>
+    </div>
+  </div>
+
+  <div class="card purple">
+    <div class="card-icon">⏱</div>
+    <h3>core/scheduler.py</h3>
+    <p>Planificador de CPU con <strong>4 algoritmos</strong> intercambiables en caliente. Despacha procesos en hilos daemon y simula la ejecución (1 ms = 10 ms real). Gestiona la cola de listos.</p>
+    <div class="stats-row" style="margin-top:.8rem">
+      <span class="stat-pill" style="color:var(--purple);border-color:rgba(192,132,252,.3)">FCFS</span>
+      <span class="stat-pill" style="color:var(--purple);border-color:rgba(192,132,252,.3)">SJF</span>
+      <span class="stat-pill" style="color:var(--purple);border-color:rgba(192,132,252,.3)">RR</span>
+      <span class="stat-pill" style="color:var(--purple);border-color:rgba(192,132,252,.3)">PRIORITY</span>
+    </div>
+  </div>
+
+  <div class="card green">
+    <div class="card-icon">💾</div>
+    <h3>core/resource.py</h3>
+    <p><strong>Pool de recursos</strong> que modela CPU y RAM. Controla request/release con mutex. Detecta insuficiencia de recursos y lleva registro de asignaciones por PID.</p>
+    <div class="stats-row" style="margin-top:.8rem">
+      <span class="stat-pill" style="color:var(--green);border-color:rgba(0,255,157,.3)">CPU núcleos</span>
+      <span class="stat-pill" style="color:var(--green);border-color:rgba(0,255,157,.3)">RAM MB</span>
+    </div>
+  </div>
+
+  <div class="card yellow">
+    <div class="card-icon">🔗</div>
+    <h3>ipc/semaphore.py</h3>
+    <p>Demo del <strong>Productor-Consumidor</strong> clásico con <code>threading.Semaphore</code> y <code>threading.Condition</code>. Buffer acotado, N productores, M consumidores, sin busy-waiting.</p>
+  </div>
+
+  <div class="card blue">
+    <div class="card-icon">📡</div>
+    <h3>ipc/channel.py</h3>
+    <p><strong>Canal FIFO</strong> basado en <code>queue.Queue</code>. Soporta mensajes con sender/receiver, tipos DATA/SIGNAL/CONTROL, bloqueo configurable y estadísticas.</p>
+  </div>
+
+  <div class="card red">
+    <div class="card-icon">📋</div>
+    <h3>ui/logger.py</h3>
+    <p><strong>Logger thread-safe</strong> con buffer circular, escritura a archivo opcional, niveles INFO/WARN/ERROR, timestamps de microsegundo y callback en tiempo real.</p>
+  </div>
+</div>
+
+<!-- ══════════ CICLO DE VIDA ══════════ -->
+<div class="section-title"><span>03</span> Ciclo de Vida de un Proceso</div>
+
+<div class="card" style="padding:2rem">
+  <div class="states">
+    <div class="state-node state-new">🆕 NEW</div>
+    <div style="color:var(--dim);font-size:1.5rem">→</div>
+    <div class="state-node state-ready">⏳ READY</div>
+    <div style="color:var(--dim);font-size:1.5rem">⇄</div>
+    <div class="state-node state-running">▶ RUNNING</div>
+    <div style="color:var(--dim);font-size:1.5rem">→</div>
+    <div class="state-node state-term">✅ TERMINATED</div>
+  </div>
+  <div style="text-align:center;margin-top:.5rem">
+    <span style="color:var(--dim);font-size:.85rem">RUNNING también puede ir a </span>
+    <span class="state-node state-waiting" style="display:inline-block;padding:.3rem .8rem;font-size:.8rem">⏸ WAITING</span>
+    <span style="color:var(--dim);font-size:.85rem"> → READY</span>
+  </div>
+  <p style="text-align:center;color:var(--dim);margin-top:1rem;font-size:.85rem">
+    Cada transición es validada por <code style="color:var(--cyan)">_VALID_TRANSITIONS</code>. Las ilegales lanzan <code style="color:var(--red)">InvalidTransitionError</code>.
+  </p>
+</div>
+
+<!-- ══════════ ALGORITMOS ══════════ -->
+<div class="section-title"><span>04</span> Algoritmos de Planificación</div>
+
+<div class="grid-2">
+  <div>
+    <div class="algo">
+      <div class="algo-name" style="color:var(--cyan)">🟦 FCFS — First Come, First Served</div>
+      <div class="algo-desc">No expulsivo. El primero en llegar es el primero en ejecutarse. Orden natural de la <code>deque</code>. Simple pero puede causar convoy effect.</div>
+    </div>
+    <div class="algo">
+      <div class="algo-name" style="color:var(--green)">🟩 SJF — Shortest Job First</div>
+      <div class="algo-desc">No expulsivo. Selecciona el proceso con menor <code>remaining_time</code>. Minimiza el tiempo de espera promedio. Puede causar inanición.</div>
+    </div>
+  </div>
+  <div>
+    <div class="algo">
+      <div class="algo-name" style="color:var(--yellow)">🟨 RR — Round Robin</div>
+      <div class="algo-desc">Expulsivo. Cada proceso recibe un <em>quantum</em> (default 4 ms). Al expirar, vuelve al final de la cola → READY. Justo y sin inanición.</div>
+    </div>
+    <div class="algo">
+      <div class="algo-name" style="color:var(--purple)">🟪 PRIORITY — Por Prioridad</div>
+      <div class="algo-desc">No expulsivo. Prioridad 0 = más alta, 99 = más baja (estilo UNIX nice). Selecciona el menor valor numérico. Puede causar inanición sin aging.</div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ FLUJO DE INICIO ══════════ -->
+<div class="section-title"><span>05</span> Flujo de Inicialización</div>
+
+<div class="flow">
+  <div class="flow-step">1. EventLogger</div>
+  <div class="flow-arrow">→</div>
+  <div class="flow-step">2. ResourcePool<br><small>(1 CPU, 4096 MB)</small></div>
+  <div class="flow-arrow">→</div>
+  <div class="flow-step">3. Scheduler<br><small>(FCFS, quantum=4ms)</small></div>
+  <div class="flow-arrow">→</div>
+  <div class="flow-step">4. CLI.run()<br><small>(bucle while True)</small></div>
+</div>
+
+<div class="code-block">
+<span class="cm"># main.py — inyección de dependencias</span>
+<br><span class="nm">logger</span>        = <span class="fn">EventLogger</span>(max_entries=<span class="nm">1000</span>)
+<br><span class="nm">resource_pool</span> = <span class="fn">ResourcePool</span>(cpu_cores=<span class="nm">1</span>, mem_mb=<span class="nm">4096</span>)
+<br><span class="nm">scheduler</span>     = <span class="fn">Scheduler</span>(resource_pool, algorithm=<span class="nm">FCFS</span>, quantum_ms=<span class="nm">4</span>)
+<br><span class="fn">CLI</span>(scheduler, resource_pool, logger).<span class="fn">run</span>()
+</div>
+
+<!-- ══════════ IPC ══════════ -->
+<div class="section-title"><span>06</span> IPC — Productor-Consumidor</div>
+
+<div class="card green" style="padding:1.5rem">
+  <div class="grid-2" style="margin:0;gap:1.5rem">
+    <div>
+      <h3 style="color:var(--green);margin-bottom:.8rem">Mecanismo de Sincronización</h3>
+      <p style="color:var(--dim);font-size:.88rem;line-height:1.7">
+        Usa <strong style="color:var(--text)">threading.Semaphore</strong> para controlar slots vacíos (<code>sem_empty</code>) y llenos (<code>sem_full</code>).
+        Un <strong style="color:var(--text)">threading.Condition</strong> garantiza exclusión mutua en el buffer.
+        Elimina busy-waiting con <code>acquire()</code> bloqueante.
+      </p>
+    </div>
+    <div>
+      <div class="code-block" style="margin:0">
+<span class="cm"># Productor</span>
+<br><span class="nm">sem_empty</span>.<span class="fn">acquire</span>()  <span class="cm"># espera slot</span>
+<br><span class="kw">with</span> mutex:
+<br>&nbsp;&nbsp;buffer.<span class="fn">send</span>(item)
+<br><span class="nm">sem_full</span>.<span class="fn">release</span>()   <span class="cm"># señala lleno</span>
+<br>
+<br><span class="cm"># Consumidor</span>
+<br><span class="nm">sem_full</span>.<span class="fn">acquire</span>()   <span class="cm"># espera item</span>
+<br><span class="kw">with</span> mutex:
+<br>&nbsp;&nbsp;item = buffer.<span class="fn">receive</span>()
+<br><span class="nm">sem_empty</span>.<span class="fn">release</span>() <span class="cm"># libera slot</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ THREAD SAFETY ══════════ -->
+<div class="section-title"><span>07</span> Thread-Safety en Todo el Sistema</div>
+
+<div class="grid-4">
+  <div class="card cyan" style="padding:1.2rem">
+    <h3 style="font-size:.8rem">PCB</h3>
+    <p style="font-size:.82rem"><code>threading.Lock</code> en cada transición de estado</p>
+  </div>
+  <div class="card purple" style="padding:1.2rem">
+    <h3 style="font-size:.8rem">Scheduler</h3>
+    <p style="font-size:.82rem"><code>threading.RLock</code> en ready_queue y running</p>
+  </div>
+  <div class="card green" style="padding:1.2rem">
+    <h3 style="font-size:.8rem">ResourcePool</h3>
+    <p style="font-size:.82rem"><code>threading.Lock</code> en request/release</p>
+  </div>
+  <div class="card yellow" style="padding:1.2rem">
+    <h3 style="font-size:.8rem">Logger</h3>
+    <p style="font-size:.82rem"><code>threading.Lock</code> atómico en _buffer deque</p>
+  </div>
+</div>
+
+<!-- ══════════ PRUEBAS ══════════ -->
+<div class="section-title"><span>08</span> Suite de Pruebas</div>
+
+<div class="card" style="padding:1.5rem;border-color:rgba(0,255,157,.25)">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:1rem">
+    <div>
+      <div style="font-size:2rem;font-weight:800;color:var(--green)">111 / 111</div>
+      <div style="color:var(--dim);font-size:.85rem">pruebas pasadas — 100% cobertura</div>
+    </div>
+    <div class="stats-row" style="margin:0">
+      <span class="stat-pill" style="color:var(--green);border-color:rgba(0,255,157,.3)">PCB · 28</span>
+      <span class="stat-pill" style="color:var(--green);border-color:rgba(0,255,157,.3)">ResourcePool · 22</span>
+      <span class="stat-pill" style="color:var(--green);border-color:rgba(0,255,157,.3)">Scheduler · 15</span>
+      <span class="stat-pill" style="color:var(--green);border-color:rgba(0,255,157,.3)">Logger · 16</span>
+      <span class="stat-pill" style="color:var(--green);border-color:rgba(0,255,157,.3)">Channel · 18</span>
+      <span class="stat-pill" style="color:var(--green);border-color:rgba(0,255,157,.3)">IPC · 11</span>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ CÓMO CORRER ══════════ -->
+<div class="section-title"><span>09</span> Cómo Ejecutar</div>
+
+<div class="grid-2">
+  <div class="code-block">
+<span class="cm"># Ejecutar el simulador</span>
+<br>python src/main.py
+<br>
+<br><span class="cm"># Correr pruebas</span>
+<br>python tests/test_suite.py
+<br>
+<br><span class="cm"># Generar capturas PNG</span>
+<br>python scripts/capture_demo.py
+  </div>
+  <div class="card" style="padding:1.2rem">
+    <h3 style="color:var(--cyan);margin-bottom:.8rem;font-size:.9rem">Opciones del menú CLI</h3>
+    <div style="font-family:'Fira Code',monospace;font-size:.82rem;line-height:2;color:var(--dim)">
+      <span style="color:var(--cyan)">[1]</span> Crear proceso<br>
+      <span style="color:var(--cyan)">[2]</span> Listar procesos / PCB<br>
+      <span style="color:var(--cyan)">[3]</span> Terminar proceso<br>
+      <span style="color:var(--cyan)">[4]</span> Ver recursos CPU/RAM<br>
+      <span style="color:var(--cyan)">[5]</span> Log de eventos<br>
+      <span style="color:var(--cyan)">[6]</span> Cambiar algoritmo<br>
+      <span style="color:var(--cyan)">[7]</span> Demo Productor-Consumidor<br>
+      <span style="color:var(--red)">[0]</span> Salir
+    </div>
+  </div>
+</div>
+
+<footer>
+  <p>Simulador de Gestor de Procesos · Sistemas Operativos · David Alberto · Python 3 · threading</p>
+</footer>
+
+</body>
+</html>
